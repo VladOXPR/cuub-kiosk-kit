@@ -1,2 +1,40 @@
 relink-backup/
 .DS_Store
+
+# The CUUB_Stack folder around this kit: other repos and worktrees
+/cuub-api/
+/cuub-dashboard/
+/cuub-mqtt/
+/cuub-station-ota/
+/map-scan_service/
+/POSapp/
+/.wt-*/
+/node_modules/
+/package-lock.json
+
+# Local tooling and scratch
+/.claude/
+/.cursor/
+/.scratch/
+/.kiosk-shots/
+/.journeys-backup-*/
+/screenshots/
+
+# Design assets, decks, firmware images and notes kept beside the kit
+/*.svg
+/*.png
+/*.jpg
+/*.gif
+/*.pdf
+/*.rar
+/NewStations.txt
+/uirules.md
+/cuub-mqtt-ca.crt
+
+# Builds not shipped in the kit (the scripts use apk/cuub-station.apk and apk/cuub-station-tall.apk)
+/apk/cuub-station-1.0.4-pilot.apk
+/apk/play/
+
+# Duplicate driver copies (cabinet/CH341SER/ is the one the README uses)
+/cabinet/CH341SER 2/
+/cabinet/CH341SER2023.ZIP

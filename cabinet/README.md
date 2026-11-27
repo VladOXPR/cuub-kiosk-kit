@@ -6,10 +6,12 @@ Parallels Windows 11 VM (UTM cannot pass the cable through).
 
 | File | What it is |
 |---|---|
-| `WriteMQTTSNTool_tng_v3.0_boxed-S06.exe` | The supplier's cabinet writer |
-| `CH341SER/` | Driver for the debug cable (CH340 USB-serial), Intel and ARM Windows |
+| `WriteMQTTSNTool_tng_v3.0_boxed-S06.exe` | The supplier's cabinet writer for 6-slot stations |
+| `WriteMQTTSNTool_boxed_s08s24s48A06.exe` | The same for tall 24- and 48-slot stations (CS-S24, CS-S48) |
+| `CH341SER/` | Driver for the debug cable (CH340 USB-serial), Intel and ARM Windows, for both station sizes |
 | `cuub-mqtt-ca.crt` | CUUB broker CA, the same file for every cabinet |
-| `supplier-guide.pdf` | The supplier's procedure, with screenshots |
+| `supplier-guide.pdf` | The supplier's procedure for 6-slot stations, with screenshots |
+| `supplier-guide-24-48.pdf` | The same for tall stations |
 
 ## Once per Windows machine
 
@@ -31,35 +33,45 @@ Parallels Windows 11 VM (UTM cannot pass the cable through).
 4. **Supplier login.** The tool asks for a user name, password and captcha.
    The first login ties that account to this Windows machine, so each
    machine needs its own account from the supplier (Relink). `license
-   expired!` means the supplier has to renew the account.
+   expired!` means the supplier has to renew the account. Both tools use the
+   same login.
 
 ## Per station
 
-1. **Cable.** Station powered on. Peel the dust film off the USB bay on the
-   bottom of the station and plug into the **middle** port. That cable goes
-   to the small green CH340 board; set its switch to the arrow marked 下载,
-   then plug the board's USB into the Mac.
+1. **Cable.** Station powered on. The green CH340 board's switch goes to the
+   arrow marked 下载, and its USB plugs into the Mac.
+   - **6-slot:** peel the dust film off the USB bay on the bottom of the
+     station and plug the cable into the **middle** port.
+   - **Tall 24/48-slot:** open the door at the back of the slot column.
+     Inside is a green board screwed to the wall; plug the cable into its
+     USB-A port (photo on page 2 of `supplier-guide-24-48.pdf`).
 2. **Give the cable to Windows.** When Parallels asks where to connect the
    USB device, pick Windows. If it does not ask: Parallels menu **Devices →
    USB & Bluetooth** → the USB Serial / CH340 device.
 3. **Find the port.** Device Manager → **Ports (COM & LPT)** → **USB-SERIAL
    CH340 (COMx)**. Remember COMx.
-4. **Open the tool.** Run `C:\cabinet\WriteMQTTSNTool_tng_v3.0_boxed-S06.exe`,
+4. **Open the tool.** Run `C:\cabinet\WriteMQTTSNTool_tng_v3.0_boxed-S06.exe`
+   (6-slot) or `C:\cabinet\WriteMQTTSNTool_boxed_s08s24s48A06.exe` (tall),
    log in, click **Refresh**, pick COMx, click **Open**. It says
    `open serial port success`.
 5. **Back up Relink's settings first.** Click **ReadSN**, both
    **ReadAddress** buttons, **ReadSecurity** and **ReadFile**, then take a
    screenshot of the window. These are what you restore to put the station
-   back on Relink. Never write a new SN.
+   back on Relink. Never write a new SN: the tall-station tool has a
+   **WriteSN** button; do not click it.
 6. **Write CUUB's settings.**
    - **WriteSecurity:** MQTT User = the station ID that ReadSN shows
      (`CUBT…`). MQTT Pass = dashboard → station page → **Broker login**
-     card. MQTT SSL Type `2`.
+     card. MQTT Topic Name and MQTT ClientID = the same station ID (the
+     broker only accepts a cabinet's messages under its own ID, and the
+     tall-station tool refuses to write if either is empty). MQTT SSL Type
+     `2`.
    - **WriteFile:** MQTT CA cert = `C:\cabinet\cuub-mqtt-ca.crt`. Leave the
      device cert and key empty.
    - **WriteAddress** (top row, primary broker): `mqtt.cuub.tech`, port
      `8883`.
 7. **Check.** Click each matching **Read** button and compare.
-8. **Finish.** Unplug the debug cable and power-cycle the station (off 10 s,
-   then on). Then run `setup-kiosk.sh` on the Mac; it checks first that the
-   cabinet logged in to the CUUB broker.
+8. **Finish.** Unplug the debug cable, close the back door on a tall
+   station, and power-cycle the station (off 10 s, then on). Then run
+   `setup-kiosk.sh` on the Mac; it checks first that the cabinet logged in to
+   the CUUB broker.

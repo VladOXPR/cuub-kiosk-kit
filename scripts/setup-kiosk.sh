@@ -4,6 +4,7 @@
 #   ./scripts/setup-kiosk.sh                       # the one tablet on USB
 #   ./scripts/setup-kiosk.sh 88b9226               # adb serial, if several are plugged in
 #   ./scripts/setup-kiosk.sh --skip-cabinet-check  # install even if the cabinet is not on CUUB
+#   Tall 24/48-slot stations: ./scripts/setup-kiosk-tall.sh
 #
 #   1. Checks the laptop (adb, gcloud login) and reads the station ID from the tablet.
 #   2. Waits until the cabinet is on the CUUB broker; the pilot app cannot rent otherwise.
@@ -34,7 +35,7 @@ DEVICE_ARG=""
 for arg in "$@"; do
   case "$arg" in
     --skip-cabinet-check) CHECK_CABINET=0 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     -*) echo "Unknown option: $arg" >&2; exit 1 ;;
     *) DEVICE_ARG="$arg" ;;
   esac
@@ -42,6 +43,50 @@ done
 
 step() { echo; echo "=== $* ==="; }
 die() { echo; echo "STOP: $*" >&2; exit 1; }
+
+# Tall cabinets use the portrait POS. A kit ships apk/cuub-station-tall.apk;
+# this repo builds POSapp/cuub-station-app. Sets OTA_VERSION_NAME for the heartbeat check.
+install_tall_pos() {
+  local device="$1"
+  local tall_apk="$ROOT/apk/cuub-station-tall.apk"
+  local app_dir="$ROOT/POSapp/cuub-station-app"
+  local built="$app_dir/app/build/outputs/apk/release/app-release.apk"
+
+  if [[ -f "$tall_apk" ]]; then
+    [[ -f "$ROOT/apk/tall-version.txt" ]] \
+      || die "apk/cuub-station-tall.apk is present but apk/tall-version.txt is missing"
+    OTA_VERSION_NAME="$(head -1 "$ROOT/apk/tall-version.txt" | tr -d '\r')"
+    echo "  installing tall POS $OTA_VERSION_NAME from this kit"
+    SETUP_KIOSK=1 bash "$ROOT/scripts/provision-station.sh" --apk "$tall_apk" "$device" || return 1
+    return 0
+  fi
+
+  [[ -x "$app_dir/gradlew" ]] || die "tall POS project not found at POSapp/cuub-station-app (and no apk/cuub-station-tall.apk)"
+  export OTA_VERSION_NAME="${OTA_VERSION_NAME:-1.0.4 tall pilot}"
+  export_pilot_build_env "$PROJECT"
+  ensure_java_home
+  if [[ -z "${JAVA_HOME:-}" && -d "$HOME/.local/jdk-17.0.21+9/Contents/Home" ]]; then
+    export JAVA_HOME="$HOME/.local/jdk-17.0.21+9/Contents/Home"
+  fi
+  if [[ -z "${ANDROID_HOME:-}" && -d "$HOME/Library/Android/sdk" ]]; then
+    export ANDROID_HOME="$HOME/Library/Android/sdk"
+  fi
+  [[ -n "${JAVA_HOME:-}" ]] || die "no JDK. Install Android Studio, or set JAVA_HOME."
+  [[ -n "${ANDROID_HOME:-}" ]] || die "Android SDK not found. Set ANDROID_HOME."
+  echo "  building tall POS $OTA_VERSION_NAME, updates from $OTA_MANIFEST_URL"
+  (
+    cd "$app_dir"
+    ./gradlew --quiet :app:assembleRelease \
+      -POTA_MANIFEST_URL="$OTA_MANIFEST_URL" \
+      -PKEEP_CUUB_HOME=true \
+      -PCUUB_GATEWAY_MODE=true \
+      -PKIOSK_API_TOKEN="$KIOSK_API_TOKEN" \
+      -POTA_VERSION_NAME="$OTA_VERSION_NAME" \
+      -POTA_VERSION_CODE="$OTA_VERSION_CODE"
+  ) || return 1
+  [[ -f "$built" ]] || die "tall POS build failed — no APK at $built"
+  SETUP_KIOSK=1 bash "$ROOT/scripts/provision-station.sh" --apk "$built" "$device" || return 1
+}
 
 MACHINE_TOKEN=""
 STATION=""
@@ -117,7 +162,10 @@ else
 fi
 
 step "3/6 CUUB pilot app"
-if [[ -f "$KIT_APK" ]]; then
+if [[ -n "${TALL_KIOSK:-}" ]]; then
+  install_tall_pos "$DEVICE" \
+    || die "install or verify failed (see the FAIL lines above). Relink was disabled but not uninstalled; fix and run again."
+elif [[ -f "$KIT_APK" ]]; then
   OTA_VERSION_NAME="$(tr -d '[:space:]' < "$ROOT/apk/version.txt")"
   echo "  installing $OTA_VERSION_NAME from this kit"
   SETUP_KIOSK=1 bash "$ROOT/scripts/provision-station.sh" --apk "$KIT_APK" "$DEVICE" \
