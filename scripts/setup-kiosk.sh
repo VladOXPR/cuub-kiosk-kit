@@ -133,9 +133,10 @@ on_broker_vm() {
 #   - the gateway's STATION_ALLOWLIST (else the gateway drops its reports and
 #     cuub-api never sees the cabinet, so step 6 hangs).
 # Both are added here when missing. Already-enrolled stations change nothing.
-enroll_station() {
-  local out
-  out="$(on_broker_vm <<REMOTE
+# Adding to the allowlist restarts the gateway, so it then adds every station
+# registered in cuub-api at once: the next new stations skip the restart.
+enroll_script() {
+  cat <<REMOTE
 set -euo pipefail
 cd /opt/cuub-mqtt/deploy
 if grep -q '^$STATION:' secrets/passwords; then
@@ -147,8 +148,15 @@ fi
 if grep '^STATION_ALLOWLIST=' .env | tr -d '"' | cut -d= -f2- | tr ',' '\n' | grep -qx '$STATION'; then
   echo "allowlist=present"
 else
+  bash scripts/sync-station-passwords.sh >&2
+  missing="\$(comm -23 \
+    <(cut -d: -f1 secrets/passwords | grep -vx cuub-gateway | sort -u) \
+    <(grep '^STATION_ALLOWLIST=' .env | tr -d '"' | cut -d= -f2- | tr ',' '\n' | sort -u) \
+    | grep -E '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\$' | paste -sd, -)"
+  [[ ",\$missing," == *",$STATION,"* ]] || missing="\${missing:+\$missing,}$STATION"
   cp -p .env ".env.\$(date -u +%Y%m%dT%H%M%SZ).bak"
-  sed -i -E 's/^(STATION_ALLOWLIST="?)([^"]*)("?)\$/\1\2,$STATION\3/' .env
+  sed -i -E "s/^(STATION_ALLOWLIST=\"?)([^\"]*)(\"?)\\\$/\1\2,\$missing\3/" .env
+  echo "allowlist_added=\$(tr ',' '\n' <<<"\$missing" | wc -l)"
   docker compose --env-file .env -f docker-compose.yml up -d --no-deps gateway >&2
   for _ in \$(seq 1 24); do
     [[ "\$(docker inspect -f '{{.State.Health.Status}}' deploy-gateway-1)" == healthy ]] && break
@@ -157,7 +165,11 @@ else
   echo "allowlist=added gateway=\$(docker inspect -f '{{.State.Health.Status}}' deploy-gateway-1)"
 fi
 REMOTE
-)" || true
+}
+
+enroll_station() {
+  local out
+  out="$(enroll_script | on_broker_vm)" || true
   case "$out" in
     *password=present*) ;;
     *password=added*) echo "  added $STATION's broker password (from cuub-api)" ;;
@@ -170,7 +182,8 @@ REMOTE
   case "$out" in
     *allowlist=present*) ;;
     *"allowlist=added gateway=healthy"*)
-      echo "  added $STATION to the gateway allowlist (the gateway restarted; rents paused ~30 s)" ;;
+      echo "  added $STATION and $(( $(sed -n 's/.*allowlist_added=\([0-9]*\).*/\1/p' <<<"$out") - 1 )) other registered stations to the gateway allowlist"
+      echo "  (the gateway restarted; rents paused ~30 s)" ;;
     *allowlist=added*) die "added $STATION to the gateway allowlist, but the gateway did not come back
   healthy. On the VM: cd /opt/cuub-mqtt && bash deploy/scripts/vm-setup.sh" ;;
     *) die "could not check the gateway allowlist for $STATION on the broker VM." ;;
