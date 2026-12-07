@@ -29,6 +29,7 @@ relink-backup/
 /*.rar
 /NewStations.txt
 /uirules.md
+/SOFTWARE_UPDATES.md
 /cuub-mqtt-ca.crt
 
 # Builds not shipped in the kit (the scripts use apk/cuub-station.apk and apk/cuub-station-tall.apk)
