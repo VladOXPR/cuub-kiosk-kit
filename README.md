@@ -33,6 +33,8 @@ write CUUB's, and power-cycle.
 
 1. The cabinet must already be on the CUUB broker (written with
    WriteMQTTSNTool and power-cycled, see above). The script checks this first.
+   The cabinet goes online through the tablet's mobile data, so the script
+   first sets the T-Mobile IoT APN on the tablet and checks it has internet.
    For a station new to CUUB it first adds the station's broker password and
    puts it on the gateway allowlist. Adding it to the allowlist restarts the
    gateway, which pauses rents and returns at every station for about 30
@@ -63,6 +65,7 @@ It prints `STOP:` with what to do. The common ones:
 |---|---|
 | `gcloud could not read the API token` | Run `gcloud auth login`, then the script again. |
 | `Plug in one USB station…` | No tablet (or more than one) on USB. Check the cable. |
+| `the tablet has no mobile internet …` | Check the SIM is seated and active. The line above it shows the SIM's carrier code; only T-Mobile IoT (310260 / 311882) gets its APN set automatically. |
 | `could not reach the broker VM to enroll …` | Your account lacks SSH/sudo on the `mqtt` VM. Ask an admin to run the script once for that station. |
 | `cuub-api has no MQTT password for …` | The station is missing or incomplete in cuub-api. Check it in the dashboard. |
 | `the cabinet never logged in to mqtt.cuub.tech` | Re-check the cabinet's broker settings, power-cycle, run again. |

@@ -394,3 +394,77 @@ verify_sleeper() {
   fi
   return 0
 }
+
+# Uses ADB=(adb -s <serial>) and DEVICE from the calling script.
+# Relink apns-conf.xml has consumer fast.t-mobile.com, not T-Mobile IoT.
+# WRITE_APN_SETTINGS needs root (userdebug). Idempotent. Safe if the SIM is Telnyx.
+provision_tmobile_iot_apn() {
+  echo "  T-Mobile IoT APN …"
+  "${ADB[@]}" root >/dev/null 2>&1 || true
+  sleep 1
+  "${ADB[@]}" wait-for-device >/dev/null 2>&1 || true
+
+  if ! "${ADB[@]}" shell id 2>/dev/null | grep -q 'uid=0'; then
+    echo "  WARN: not root — cannot insert iot.t-mobile.com (need Relink userdebug)" >&2
+    "${ADB[@]}" shell settings put global mobile_data 1 || true
+    "${ADB[@]}" shell svc data enable || true
+    return 0
+  fi
+
+  local sub
+  sub="$("${ADB[@]}" shell settings get global multi_sim_data_call 2>/dev/null | tr -d '\r')"
+  [[ -z "$sub" || "$sub" == "null" || "$sub" == "-1" ]] && sub=1
+
+  ensure_iot_apn_row() {
+    local mcc="$1" mnc="$2" name="$3"
+    local numeric="${mcc}${mnc}"
+    local row id
+    row="$("${ADB[@]}" shell content query --uri content://telephony/carriers \
+      --projection _id:numeric:apn \
+      --where "apn='iot.t-mobile.com' AND numeric='${numeric}'" 2>/dev/null | tr -d '\r' || true)"
+    if [[ "$row" == *iot.t-mobile.com* ]]; then
+      id="$(printf '%s\n' "$row" | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1)"
+      echo "$id"
+      return 0
+    fi
+    "${ADB[@]}" shell "content insert --uri content://telephony/carriers --bind name:s:${name} --bind numeric:s:${numeric} --bind mcc:s:${mcc} --bind mnc:s:${mnc} --bind apn:s:iot.t-mobile.com --bind type:s:default,supl --bind protocol:s:IPV6 --bind roaming_protocol:s:IPV6 --bind carrier_enabled:i:1 --bind current:i:1 --bind edited:i:1 --bind sub_id:i:${sub}" >/dev/null || true
+    row="$("${ADB[@]}" shell content query --uri content://telephony/carriers \
+      --projection _id:numeric:apn \
+      --where "apn='iot.t-mobile.com' AND numeric='${numeric}'" 2>/dev/null | tr -d '\r' || true)"
+    printf '%s\n' "$row" | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1
+  }
+
+  local id_260 id_882 prefer_id sim
+  id_260="$(ensure_iot_apn_row 310 260 TMO-IoT || true)"
+  id_882="$(ensure_iot_apn_row 311 882 TMO-IoT-882 || true)"
+  echo "  APN rows 310260=${id_260:-none} 311882=${id_882:-none} sub_id=$sub"
+
+  sim="$("${ADB[@]}" shell getprop gsm.sim.operator.numeric 2>/dev/null | tr -d '\r,' )"
+  prefer_id=""
+  case "$sim" in
+    311882) prefer_id="$id_882" ;;
+    310260) prefer_id="$id_260" ;;
+  esac
+  if [[ -n "$prefer_id" ]]; then
+    "${ADB[@]}" shell "content insert --uri content://telephony/carriers/preferapn --bind apn_id:i:${prefer_id}" >/dev/null || true
+    echo "  preferred APN id=$prefer_id (SIM numeric=$sim)"
+  else
+    echo "  SIM numeric=${sim:-none} — left preferred APN unchanged"
+  fi
+
+  # mobile_data = master switch. mobile_dataN = that SIM slot/subscription.
+  # T-Mobile IoT on 028 was sub 3 with mobile_data3=0, so IMS came up and
+  # internet never did.
+  "${ADB[@]}" shell settings put global mobile_data 1 || true
+  "${ADB[@]}" shell settings put global "mobile_data${sub}" 1 || true
+  "${ADB[@]}" shell settings put global mobile_data1 1 || true
+  "${ADB[@]}" shell settings put global mobile_data2 1 || true
+  "${ADB[@]}" shell settings put global mobile_data3 1 || true
+  "${ADB[@]}" shell settings put global data_roaming 1 || true
+  "${ADB[@]}" shell settings put global "data_roaming${sub}" 1 || true
+  # Toggling data can drop the tablet off USB (seen on 131). Run the toggle on the
+  # tablet itself so data is re-enabled even when adb loses the link halfway.
+  "${ADB[@]}" shell "setsid sh -c 'svc data enable; svc data disable; sleep 2; svc data enable' </dev/null >/dev/null 2>&1 &" || true
+  sleep 5
+  wait_for_usb "$DEVICE"
+}

@@ -7,7 +7,8 @@
 #   Tall 24/48-slot stations: ./scripts/setup-kiosk-tall.sh
 #
 #   1. Checks the laptop (adb, gcloud login) and reads the station ID from the tablet.
-#   2. Enrolls a new station on the broker VM (MQTT password, gateway allowlist), then waits
+#   2. Sets the T-Mobile IoT APN so the tablet (and through it the cabinet) has mobile data,
+#      enrolls a new station on the broker VM (MQTT password, gateway allowlist), then waits
 #      until the cabinet is on the CUUB broker; the pilot app cannot rent otherwise.
 #   3. Installs the CUUB pilot app (1.0.2-pilot, updates from the prod manifest) and configures
 #      Android: permissions, Home, no lock screen, T-Mobile IoT data. In a kiosk kit
@@ -36,7 +37,7 @@ DEVICE_ARG=""
 for arg in "$@"; do
   case "$arg" in
     --skip-cabinet-check) CHECK_CABINET=0 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     -*) echo "Unknown option: $arg" >&2; exit 1 ;;
     *) DEVICE_ARG="$arg" ;;
   esac
@@ -215,6 +216,24 @@ if [[ "$("${ADB[@]}" shell getprop ro.build.type | tr -d '\r')" != "userdebug" ]
 fi
 
 step "2/6 Cabinet on the CUUB broker"
+# The cabinet reaches the broker over the tablet's mobile data, so a SIM
+# without the T-Mobile IoT APN keeps the cabinet offline. Set it up first.
+tablet_online() {
+  "${ADB[@]}" shell ping -c 1 -W 3 8.8.8.8 2>/dev/null | grep -q ' 0% packet loss'
+}
+if [[ "$CHECK_CABINET" -eq 1 ]]; then
+  provision_tmobile_iot_apn
+  echo "  SIM $("${ADB[@]}" shell getprop gsm.sim.operator.numeric | tr -d '\r') ($("${ADB[@]}" shell getprop gsm.sim.operator.alpha | tr -d '\r')), state $("${ADB[@]}" shell getprop gsm.sim.state | tr -d '\r')"
+  online=0
+  for _ in $(seq 1 12); do
+    if tablet_online; then online=1; break; fi
+    sleep 5
+  done
+  [[ "$online" -eq 1 ]] || die "the tablet has no mobile internet, so the cabinet cannot reach the broker.
+  Check the SIM is seated and active (T-Mobile IoT codes 310260/311882 get the APN set here),
+  then run this again. Data state: $("${ADB[@]}" shell dumpsys telephony.registry 2>/dev/null | tr -d '\r' | grep -m1 -o 'mDataConnectionState=[-0-9]*')"
+  echo "  tablet has mobile internet"
+fi
 if [[ "$CHECK_CABINET" -eq 0 ]]; then
   echo "  skipped (--skip-cabinet-check)"
 elif enroll_station && cabinet_seen; then
@@ -227,7 +246,8 @@ else
     if cabinet_seen; then seen=1; break; fi
   done
   [[ "$seen" -eq 1 ]] || die "the cabinet never logged in to mqtt.cuub.tech. Read back WriteAddress
-  (mqtt.cuub.tech / 8883) and WriteSecurity, power-cycle, and run this again. Nothing on the tablet changed."
+  (mqtt.cuub.tech / 8883) and WriteSecurity, power-cycle, and run this again. Only the tablet's
+  mobile data settings changed."
   echo "  cabinet has logged in to mqtt.cuub.tech"
 fi
 
