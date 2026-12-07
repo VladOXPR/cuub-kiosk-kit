@@ -7,7 +7,8 @@
 #   Tall 24/48-slot stations: ./scripts/setup-kiosk-tall.sh
 #
 #   1. Checks the laptop (adb, gcloud login) and reads the station ID from the tablet.
-#   2. Waits until the cabinet is on the CUUB broker; the pilot app cannot rent otherwise.
+#   2. Enrolls a new station on the broker VM (MQTT password, gateway allowlist), then waits
+#      until the cabinet is on the CUUB broker; the pilot app cannot rent otherwise.
 #   3. Installs the CUUB pilot app (1.0.2-pilot, updates from the prod manifest) and configures
 #      Android: permissions, Home, no lock screen, T-Mobile IoT data. In a kiosk kit
 #      (scripts/build-kiosk-kit.sh) it installs the kit's APK instead of building one.
@@ -35,7 +36,7 @@ DEVICE_ARG=""
 for arg in "$@"; do
   case "$arg" in
     --skip-cabinet-check) CHECK_CABINET=0 ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     -*) echo "Unknown option: $arg" >&2; exit 1 ;;
     *) DEVICE_ARG="$arg" ;;
   esac
@@ -120,6 +121,62 @@ cabinet_seen() {
     | tail -1 | grep -qv '^0$'
 }
 
+# Runs a script on the broker VM as root. The station ID is checked against
+# a strict pattern in step 1 before anything reaches here.
+on_broker_vm() {
+  gcloud compute ssh "$BROKER_VM" --zone "$BROKER_ZONE" --project "$PROJECT" --quiet \
+    --command "sudo bash -s" 2>/dev/null
+}
+
+# A cabinet works only once the broker VM knows it twice over:
+#   - its MQTT password (else mosquitto says "not authorised" and step 2 hangs);
+#   - the gateway's STATION_ALLOWLIST (else the gateway drops its reports and
+#     cuub-api never sees the cabinet, so step 6 hangs).
+# Both are added here when missing. Already-enrolled stations change nothing.
+enroll_station() {
+  local out
+  out="$(on_broker_vm <<REMOTE
+set -euo pipefail
+cd /opt/cuub-mqtt/deploy
+if grep -q '^$STATION:' secrets/passwords; then
+  echo "password=present"
+else
+  bash scripts/sync-station-passwords.sh >&2
+  grep -q '^$STATION:' secrets/passwords && echo "password=added" || echo "password=missing"
+fi
+if grep '^STATION_ALLOWLIST=' .env | tr -d '"' | cut -d= -f2- | tr ',' '\n' | grep -qx '$STATION'; then
+  echo "allowlist=present"
+else
+  cp -p .env ".env.\$(date -u +%Y%m%dT%H%M%SZ).bak"
+  sed -i -E 's/^(STATION_ALLOWLIST="?)([^"]*)("?)\$/\1\2,$STATION\3/' .env
+  docker compose --env-file .env -f docker-compose.yml up -d --no-deps gateway >&2
+  for _ in \$(seq 1 24); do
+    [[ "\$(docker inspect -f '{{.State.Health.Status}}' deploy-gateway-1)" == healthy ]] && break
+    sleep 5
+  done
+  echo "allowlist=added gateway=\$(docker inspect -f '{{.State.Health.Status}}' deploy-gateway-1)"
+fi
+REMOTE
+)" || true
+  case "$out" in
+    *password=present*) ;;
+    *password=added*) echo "  added $STATION's broker password (from cuub-api)" ;;
+    *password=missing*) die "cuub-api has no MQTT password for $STATION, so the broker cannot accept it.
+  Check the station in the dashboard, then run this again." ;;
+    *) die "could not reach the broker VM to enroll $STATION. Your Google account needs SSH and
+  sudo on VM '$BROKER_VM' in $PROJECT. Ask an admin, or run this again with --skip-cabinet-check
+  after an admin has run sync-station-passwords.sh and added $STATION to STATION_ALLOWLIST." ;;
+  esac
+  case "$out" in
+    *allowlist=present*) ;;
+    *"allowlist=added gateway=healthy"*)
+      echo "  added $STATION to the gateway allowlist (the gateway restarted; rents paused ~30 s)" ;;
+    *allowlist=added*) die "added $STATION to the gateway allowlist, but the gateway did not come back
+  healthy. On the VM: cd /opt/cuub-mqtt && bash deploy/scripts/vm-setup.sh" ;;
+    *) die "could not check the gateway allowlist for $STATION on the broker VM." ;;
+  esac
+}
+
 step "1/6 Laptop and tablet"
 command -v gcloud >/dev/null || die "the Google Cloud CLI (gcloud) is not installed: https://cloud.google.com/sdk/docs/install"
 for cmd in adb curl; do
@@ -147,7 +204,7 @@ fi
 step "2/6 Cabinet on the CUUB broker"
 if [[ "$CHECK_CABINET" -eq 0 ]]; then
   echo "  skipped (--skip-cabinet-check)"
-elif cabinet_seen; then
+elif enroll_station && cabinet_seen; then
   echo "  cabinet has logged in to mqtt.cuub.tech"
 else
   echo "  Not on the CUUB broker yet. Power-cycle the station; waiting up to 5 min …"

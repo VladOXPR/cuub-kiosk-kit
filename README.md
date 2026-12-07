@@ -33,6 +33,11 @@ write CUUB's, and power-cycle.
 
 1. The cabinet must already be on the CUUB broker (written with
    WriteMQTTSNTool and power-cycled, see above). The script checks this first.
+   For a station new to CUUB it first adds the station's broker password and
+   puts it on the gateway allowlist. Adding it to the allowlist restarts the
+   gateway, which pauses rents and returns at every station for about 30
+   seconds, so set up new stations when rents are quiet. Your Google account
+   needs SSH and sudo on the `mqtt` VM for this.
 2. Plug the tablet into the computer by USB.
 3. Open Terminal and run the script. You can type `bash ` and drag
    `setup-kiosk.sh` into the window:
@@ -58,6 +63,8 @@ It prints `STOP:` with what to do. The common ones:
 |---|---|
 | `gcloud could not read the API token` | Run `gcloud auth login`, then the script again. |
 | `Plug in one USB station…` | No tablet (or more than one) on USB. Check the cable. |
+| `could not reach the broker VM to enroll …` | Your account lacks SSH/sudo on the `mqtt` VM. Ask an admin to run the script once for that station. |
+| `cuub-api has no MQTT password for …` | The station is missing or incomplete in cuub-api. Check it in the dashboard. |
 | `the cabinet never logged in to mqtt.cuub.tech` | Re-check the cabinet's broker settings, power-cycle, run again. |
 | `the cabinet has not answered since the power-cycle` | Power-cycle the station again. The cabinet goes online through the tablet's serial cable and mobile data. |
 
